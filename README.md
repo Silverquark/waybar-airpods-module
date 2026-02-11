@@ -4,6 +4,10 @@ A Waybar custom module that shows AirPods battery levels (left, right, case) wit
 
 Uses Apple's AAP (Apple Accessory Protocol) over a BlueZ Profile1 L2CAP socket to read battery notifications directly from the AirPods — no polling, no hacks.
 
+| Disconnected | Connecting | Connected |
+|:---:|:---:|:---:|
+| ![disconnected](assets/disconnected.png) | ![connecting](assets/connecting.png) | ![connected](assets/battery_status.png) |
+
 ## Features
 
 - Real-time battery for left bud, right bud, and case

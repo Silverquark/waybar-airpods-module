@@ -1,8 +1,8 @@
 # AirPods Waybar Module
 
-A Waybar custom module that shows AirPods battery levels (left, right, case) with click-to-connect/disconnect.
+A Waybar custom module that shows AirPods battery levels (left, right, case) with click-to-connect/disconnect and a right-click menu for noise cancellation control.
 
-Uses Apple's AAP (Apple Accessory Protocol) over a BlueZ Profile1 L2CAP socket to read battery notifications directly from the AirPods — no polling, no hacks.
+Uses Apple's AAP (Apple Accessory Protocol) over a BlueZ Profile1 L2CAP socket to read battery notifications and send ANC commands directly — no polling, no hacks.
 
 | Disconnected | Connecting | Connected |
 |:---:|:---:|:---:|
@@ -10,9 +10,12 @@ Uses Apple's AAP (Apple Accessory Protocol) over a BlueZ Profile1 L2CAP socket t
 
 ## Features
 
+- **Auto-detects** paired AirPods — no MAC address required
 - Real-time battery for left bud, right bud, and case
 - Charging indicator (⚡) in tooltip
-- Click to connect/disconnect with visual "connecting" feedback
+- Left-click to connect/disconnect with visual "connecting" feedback
+- **Right-click menu** to switch ANC mode (Off / Noise Cancellation / Transparency / Adaptive)
+- ANC current mode shown in tooltip when active
 - Duplicate click prevention while connecting
 - Auto-reconnects when AirPods come back in range
 
@@ -22,37 +25,35 @@ Uses Apple's AAP (Apple Accessory Protocol) over a BlueZ Profile1 L2CAP socket t
 - Python 3 with PyGObject (`gi` — GLib/Gio bindings)
 - Waybar
 - `bluetoothctl` and `rfkill` (for click-to-toggle)
+- `rofi`, `wofi`, **or** `dmenu` (for the right-click ANC menu)
 
 ### Install dependencies
 
 **Arch:**
 ```sh
-sudo pacman -S python-gobject bluez bluez-utils
+sudo pacman -S python-gobject bluez bluez-utils rofi
 ```
 
 **Debian/Ubuntu:**
 ```sh
-sudo apt install python3-gi gir1.2-glib-2.0 bluez
+sudo apt install python3-gi gir1.2-glib-2.0 bluez rofi
 ```
 
 **Fedora:**
 ```sh
-sudo dnf install python3-gobject bluez
+sudo dnf install python3-gobject bluez rofi
 ```
 
 ## Setup
 
-### 1. Find your AirPods MAC address
+### 1. Pair your AirPods
 
-Pair your AirPods via your desktop's Bluetooth settings or `bluetoothctl`, then find the MAC:
+Pair via your desktop's Bluetooth settings or `bluetoothctl`. The script will auto-detect them.
+
+If you want to pin a specific device (e.g. you have multiple AirPods), find its MAC:
 
 ```sh
 bluetoothctl devices | grep -i airpods
-```
-
-Output looks like:
-```
-Device AA:BB:CC:DD:EE:FF XXXX's AirPods
 ```
 
 ### 2. Copy the script
@@ -70,24 +71,31 @@ Add `"custom/airpods"` to your bar's module list in `~/.config/waybar/config.jso
 "modules-right": ["custom/airpods", "bluetooth", "network", "pulseaudio", "battery"],
 ```
 
-Then add the module config (replace the MAC with yours):
+Then add the module config. The MAC is **optional** — omit it for auto-detection:
 
 ```jsonc
 "custom/airpods": {
-    "exec": "~/.config/waybar/airpods.py AA:BB:CC:DD:EE:FF",
+    "exec": "~/.config/waybar/airpods.py",
     "return-type": "json",
-    "format": "{icon} ",
+    "format": "{icon} {text}",
     "format-icons": {
-        "connected": "󱡒",
+        "connected":    "󱡒",
         "disconnected": "󱡑",
-        "connecting": "󱘖"
+        "connecting":   "󱘖"
     },
-    "on-click": "pkill -USR1 -f 'airpods\\.py'",
+    "on-click":       "pkill -USR1 -f 'airpods\\.py'",
+    "on-click-right": "pkill -USR2 -f 'airpods\\.py'",
     "tooltip": true
 }
 ```
 
-Alternatively, set the MAC via environment variable and omit it from the exec line:
+If you want to pin a specific device, pass its MAC:
+
+```jsonc
+"exec": "~/.config/waybar/airpods.py AA:BB:CC:DD:EE:FF",
+```
+
+Or set an environment variable instead:
 
 ```sh
 export AIRPODS_MAC="AA:BB:CC:DD:EE:FF"
@@ -125,15 +133,39 @@ Add to `~/.config/waybar/style.css`:
 killall waybar && waybar &
 ```
 
+## Usage
+
+| Action | Result |
+|---|---|
+| **Left-click** | Connect or disconnect AirPods |
+| **Right-click** | Open ANC menu (Off / Noise Cancellation / Transparency / Adaptive) |
+
+The ANC menu requires `rofi`, `wofi`, or `dmenu` to be installed. The script picks whichever is available.
+
 ## How it works
 
-1. The script registers a BlueZ Profile1 for the AAP UUID (`74ec2172-0bad-4d01-8f77-997b2be0722a`)
-2. When AirPods connect, BlueZ hands over an L2CAP file descriptor via `NewConnection`
-3. The script sends a handshake + notification request over the socket
-4. AirPods respond with battery packets containing left/right/case levels and charging status
-5. The script parses these and outputs JSON to stdout for Waybar
-6. D-Bus `PropertiesChanged` signals detect connect/disconnect events
-7. Clicking the module sends `SIGUSR1` to toggle the connection
+1. The script scans `bluetoothctl devices` for any paired device with "AirPods" in the name
+2. It registers a BlueZ Profile1 for the AAP UUID (`74ec2172-0bad-4d01-8f77-997b2be0722a`)
+3. When AirPods connect, BlueZ hands over an L2CAP file descriptor via `NewConnection`
+4. The script sends a handshake + notification request over the socket
+5. AirPods respond with battery packets — left/right/case levels and charging status
+6. These are parsed and output as JSON to stdout for Waybar
+7. D-Bus `PropertiesChanged` signals detect connect/disconnect events
+8. `SIGUSR1` (left-click) toggles the connection
+9. `SIGUSR2` (right-click) opens a menu; the selected ANC mode is sent as an AAP command over the live socket
+
+## Noise cancellation support
+
+ANC mode switching uses the AAP protocol directly over the Bluetooth socket. Supported modes:
+
+| Mode | Description |
+|---|---|
+| Off | Passthrough, no processing |
+| Noise Cancellation | Active noise cancellation |
+| Transparency | Transparency / Aware mode |
+| Adaptive | Adaptive audio (AirPods Pro 2 / AirPods 4 ANC only) |
+
+If your AirPods don't support a mode, the command will silently be ignored by the device.
 
 ## Battery states
 
@@ -142,16 +174,15 @@ killall waybar && waybar &
 | `disconnected` | AirPods not connected |
 | `connecting` | Connection in progress |
 | `good` | Battery > 40% |
-| `warning` | Battery 21-40% |
+| `warning` | Battery 21–40% |
 | `critical` | Battery ≤ 20% |
 
 ## Credits
 
 AAP protocol based on [Bluetooth-Battery-Meter](https://github.com/maniacx/Bluetooth-Battery-Meter) by maniacx.
 
-
 ## Disclaimer
 
-This has only been tested with Airpods 2nd Gen, but others should work.
+Tested with AirPods 2nd Gen. ANC commands follow the observed AAP packet format — results may vary across models. ANC mode switching is best-effort; if your model uses a different opcode layout it may not respond.
 
-Full transparency: This project was built with heavy AI assistance. I provided the direction and requirements, but AI did most of the heavy lifting on implementation.
+Full transparency: This project was built with AI assistance.
